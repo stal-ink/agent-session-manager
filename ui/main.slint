@@ -180,6 +180,7 @@ export component MainWindow inherits Window {
     in property <bool> handoff-tool-results: true;
     in property <bool> compaction-only: false;
     in property <bool> auto-check: true;
+    in property <bool> minimize-to-tray: false;
     in property <[OpenDefaultRow]> open-defaults;
     in property <string> app-update-button-text: "检查软件更新";
     in property <bool> app-update-button-enabled: true;
@@ -201,6 +202,7 @@ export component MainWindow inherits Window {
     callback settings-tool-toggled(string, bool);
     callback settings-compaction-toggled(bool);
     callback settings-auto-check-toggled(bool);
+    callback settings-minimize-to-tray-toggled(bool);
     callback settings-open-default-changed(string, string);
     callback settings-open-dir(string);
     callback settings-search-changed(string);
@@ -335,6 +337,7 @@ export component MainWindow inherits Window {
                 handoff-tool-results: root.handoff-tool-results;
                 compaction-only: root.compaction-only;
                 auto-check: root.auto-check;
+                minimize-to-tray: root.minimize-to-tray;
                 open-defaults: root.open-defaults;
                 app-version: root.app-version;
                 app-update-button-text: root.app-update-button-text;
@@ -350,6 +353,7 @@ export component MainWindow inherits Window {
                 tool-toggled(kind, value) => { root.settings-tool-toggled(kind, value); }
                 compaction-toggled(value) => { root.settings-compaction-toggled(value); }
                 auto-check-toggled(value) => { root.settings-auto-check-toggled(value); }
+                minimize-to-tray-toggled(value) => { root.settings-minimize-to-tray-toggled(value); }
                 open-default-changed(product, label) => { root.settings-open-default-changed(product, label); }
                 open-dir(dir) => { root.settings-open-dir(dir); }
                 search-changed(text) => { root.settings-search-changed(text); }

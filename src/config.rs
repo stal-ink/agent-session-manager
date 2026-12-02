@@ -28,6 +28,15 @@ pub struct Config {
     pub check: CheckConfig,
     pub open: OpenConfig,
     pub plugins: PluginConfig,
+    pub window: WindowConfig,
+}
+
+/// 窗口设置。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowConfig {
+    /// 关闭窗口后隐藏到托盘；默认关闭，关闭窗口即退出应用。
+    pub minimize_to_tray: bool,
 }
 
 /// 检查设置：启动后是否自动检查（app 自更新、插件索引与各渠道版本；启动 5 秒后一次，之后每 20 分钟一次）。
@@ -84,6 +93,7 @@ impl Default for Config {
             check: CheckConfig::default(),
             open: OpenConfig::default(),
             plugins: PluginConfig::default(),
+            window: WindowConfig::default(),
         }
     }
 }
@@ -171,6 +181,8 @@ mod tests {
         assert!(config.check.auto_on_startup);
         assert!(config.open.defaults.is_empty());
         assert!(config.plugins.root.is_empty());
+        // 托盘最小化默认关闭：关闭窗口即退出。
+        assert!(!config.window.minimize_to_tray);
     }
 
     #[test]
@@ -200,6 +212,9 @@ mod tests {
             plugins: PluginConfig {
                 root: "E:/plugins".into(),
             },
+            window: WindowConfig {
+                minimize_to_tray: true,
+            },
         };
         save_to(&path, &config).unwrap();
         assert_eq!(load_from(&path, &dir.join("missing.json")), config);
@@ -224,6 +239,7 @@ mod tests {
         assert!(config.check.auto_on_startup);
         assert!(config.open.defaults.is_empty());
         assert!(config.plugins.root.is_empty());
+        assert!(!config.window.minimize_to_tray);
         fs::remove_dir_all(dir).unwrap();
     }
 

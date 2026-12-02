@@ -44,6 +44,8 @@ pub(crate) struct Context {
     pub(crate) icons: Rc<Icons>,
     pub(crate) queue: Queue,
     pub(crate) pending: Rc<RefCell<Option<PendingAction>>>,
+    /// 托盘图标只在「托盘最小化」开启时存在，切换设置时按需创建或释放。
+    pub(crate) tray: Rc<RefCell<Option<Tray>>>,
     pub(crate) dark: bool,
 }
 
@@ -68,10 +70,6 @@ pub fn run() -> Result<(), slint::PlatformError> {
     window
         .window()
         .set_size(slint::LogicalSize::new(1080.0, 720.0));
-    let tray = Tray::new()?;
-    window
-        .window()
-        .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
     window.set_app_version(env!("CARGO_PKG_VERSION").into());
     // 主题调色板来自 assets/themes，壁纸在壁纸主题下按需加载。
     let config = shell::load_config();
@@ -168,11 +166,27 @@ pub fn run() -> Result<(), slint::PlatformError> {
         icons,
         queue: queue.clone(),
         pending,
+        tray: Rc::new(RefCell::new(None)),
         dark,
     };
+    // 关闭窗口：开启「托盘最小化」时隐藏到托盘，否则退出应用。
+    {
+        let state = state.clone();
+        let tray = ctx.tray.clone();
+        window.window().on_close_requested(move || {
+            let minimize_to_tray =
+                state.borrow().config.window.minimize_to_tray && tray.borrow().is_some();
+            if minimize_to_tray {
+                slint::CloseRequestResponse::HideWindow
+            } else {
+                slint::quit_event_loop().ok();
+                slint::CloseRequestResponse::KeepWindowShown
+            }
+        });
+    }
     // 定时器必须持有到事件循环结束，否则析构即停。
     let _pump = pump::start(&ctx);
-    handlers::bind(&window, &tray, &ctx);
+    handlers::bind(&window, &ctx);
     // 重复启动 exe 时由事件泵恢复窗口；Guard 存活到 run() 结束。
     {
         let queue = queue.clone();

@@ -78,22 +78,34 @@ fn app_update_click(
     apply_settings(w, &state.borrow(), icons);
 }
 
-pub(super) fn bind(window: &MainWindow, tray: &Tray, ctx: &Context) {
-    bind_window(window);
+pub(super) fn bind(window: &MainWindow, ctx: &Context) {
+    bind_window(window, ctx);
     bind_sessions(window, ctx);
     bind_pages(window, ctx);
     bind_selection(window, ctx);
     bind_transfer(window, ctx);
     bind_results(window, ctx);
     bind_settings(window, ctx);
-    bind_tray(tray, ctx);
+    let minimize_to_tray = ctx.state.borrow().config.window.minimize_to_tray;
+    if minimize_to_tray {
+        ensure_tray(&ctx.tray, &ctx.window, ctx.dark);
+    }
 }
 
-fn bind_window(window: &MainWindow) {
+fn bind_window(window: &MainWindow, ctx: &Context) {
     let weak = window.as_weak();
+    let state = ctx.state.clone();
+    let tray = ctx.tray.clone();
     window.on_close_window(move || {
-        if let Some(window) = weak.upgrade() {
-            let _ = window.hide();
+        // 仅当设置开启且托盘图标确实存在时隐藏，避免无入口可恢复。
+        let minimize_to_tray =
+            state.borrow().config.window.minimize_to_tray && tray.borrow().is_some();
+        if minimize_to_tray {
+            if let Some(window) = weak.upgrade() {
+                let _ = window.hide();
+            }
+        } else {
+            slint::quit_event_loop().ok();
         }
     });
 }
@@ -1075,7 +1087,16 @@ fn bind_settings(window: &MainWindow, ctx: &Context) {
                 q.is_empty() || keywords.iter().any(|k| k.to_lowercase().contains(&q))
             };
             let w = w.unwrap();
-            w.set_settings_match_appearance(hit(&["外观", "深色", "浅色", "跟随系统"]));
+            w.set_settings_match_appearance(hit(&[
+                "外观",
+                "深色",
+                "浅色",
+                "跟随系统",
+                "窗口",
+                "托盘",
+                "最小化",
+                "托盘最小化",
+            ]));
             w.set_settings_match_export(hit(&[
                 "导出与交接",
                 "导出工具调用结果",
@@ -1218,6 +1239,26 @@ fn bind_settings(window: &MainWindow, ctx: &Context) {
             }
         }
     });
+    window.on_settings_minimize_to_tray_toggled({
+        let w = ctx.window.clone();
+        let state = ctx.state.clone();
+        let tray = ctx.tray.clone();
+        let dark = ctx.dark;
+        move |value| {
+            let w = w.unwrap();
+            {
+                let mut st = state.borrow_mut();
+                st.config.window.minimize_to_tray = value;
+                shell::save_config(&st.config.clone());
+            }
+            w.set_minimize_to_tray(value);
+            if value {
+                ensure_tray(&tray, &w.as_weak(), dark);
+            } else {
+                *tray.borrow_mut() = None;
+            }
+        }
+    });
     window.on_settings_app_update_clicked({
         let w = ctx.window.clone();
         let state = ctx.state.clone();
@@ -1323,15 +1364,23 @@ pub(super) fn show_main_window(w: &MainWindow, dark: bool) {
     let _ = dark;
 }
 
-fn bind_tray(tray: &Tray, ctx: &Context) {
+fn ensure_tray(slot: &Rc<RefCell<Option<Tray>>>, window: &slint::Weak<MainWindow>, dark: bool) {
+    if slot.borrow().is_some() {
+        return;
+    }
+    let Ok(tray) = Tray::new() else {
+        return;
+    };
     tray.on_show_window({
-        let w = ctx.window.clone();
-        let dark = ctx.dark;
+        let w = window.clone();
         move || {
-            show_main_window(&w.unwrap(), dark);
+            if let Some(w) = w.upgrade() {
+                show_main_window(&w, dark);
+            }
         }
     });
     tray.on_quit(|| {
         slint::quit_event_loop().ok();
     });
+    *slot.borrow_mut() = Some(tray);
 }
