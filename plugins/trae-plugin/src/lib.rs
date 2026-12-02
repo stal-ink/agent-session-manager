@@ -256,7 +256,7 @@ pub fn load(paths: &Paths, id: &str) -> Result<Session> {
     let mut first_failure = String::new();
 
     let mut stmt = conn.prepare(
-        "SELECT id, messages, created_at, summary, summarized_above
+        "SELECT id, messages, created_at, summary, summarized_above, accumulated_summary
          FROM history_v2
          WHERE session_id = ?1 AND deleted_at = 0
          ORDER BY id",
@@ -268,19 +268,21 @@ pub fn load(paths: &Paths, id: &str) -> Result<Session> {
             row.get::<_, i64>(2)?,
             row.get::<_, Option<String>>(3)?,
             row.get::<_, i64>(4)?,
+            row.get::<_, Option<String>>(5)?,
         ))
     })?;
     for row in rows {
-        let (row_id, raw_json, created_at, summary, summarized_above) = row?;
+        let (row_id, raw_json, created_at, summary, summarized_above, accumulated_summary) = row?;
         let time_ms = created_at.saturating_mul(1000);
-        if let Some(summary) = summary {
-            if summarized_above != 0 && !summary.trim().is_empty() {
-                compaction = Some(Compaction {
-                    summary_text: summary,
-                    tail_start_index: messages.len(),
-                    time_ms,
-                });
-            }
+        let summary_text = summary
+            .filter(|text| summarized_above != 0 && !text.trim().is_empty())
+            .or_else(|| {
+                accumulated_summary
+                    .as_deref()
+                    .and_then(accumulated_summary_text)
+            });
+        if let Some(summary_text) = summary_text {
+            update_compaction(&mut compaction, summary_text, messages.len(), time_ms);
         }
         let value = match serde_json::from_str::<Value>(&raw_json) {
             Ok(value) => value,
@@ -425,6 +427,53 @@ fn status_flags(
 ) -> (bool, bool, bool) {
     let workspace_deleted = project_archived || project_deleted || project_missing;
     (session_deleted, session_archived, workspace_deleted)
+}
+
+/// 记录压缩边界。同一份摘要快照可能延续到后续行；只有摘要内容变化才是新的
+/// 压缩边界，否则会把摘要创建之后、尚未总结的消息一起截掉。
+fn update_compaction(
+    current: &mut Option<Compaction>,
+    summary_text: String,
+    tail_start_index: usize,
+    time_ms: i64,
+) {
+    let changed = current
+        .as_ref()
+        .is_none_or(|entry| entry.summary_text != summary_text);
+    if changed {
+        *current = Some(Compaction {
+            summary_text,
+            tail_start_index,
+            time_ms,
+        });
+    }
+}
+
+/// 从 `accumulated_summary` JSON 提取当前生效的压缩摘要。
+///
+/// Trae 把摘要快照写在压缩发生的那条 `history_v2` 行上，字段形如
+/// `{"accumulated_summary_used":true,"summary":"<summary>…</summary>"}`；
+/// `accumulated_summary_used` 明确为 false 时表示未生效。
+fn accumulated_summary_text(raw: &str) -> Option<String> {
+    let value = serde_json::from_str::<Value>(raw).ok()?;
+    if value
+        .get("accumulated_summary_used")
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        return None;
+    }
+    let text = value.get("summary").and_then(Value::as_str)?;
+    let text = strip_summary_wrapper(text);
+    (!text.is_empty()).then_some(text)
+}
+
+/// 剥掉摘要外层的 `<summary>` / `</summary>` 包裹，保留正文。
+fn strip_summary_wrapper(text: &str) -> String {
+    let text = text.trim();
+    let text = text.strip_prefix("<summary>").unwrap_or(text);
+    let text = text.strip_suffix("</summary>").unwrap_or(text);
+    text.trim().to_string()
 }
 
 fn message_text(message: &Value) -> Option<String> {
@@ -697,5 +746,51 @@ mod tests {
         assert!(extra_archived(r#"{"is_archived":true}"#));
         assert!(!extra_archived(r#"{"archived":false}"#));
         assert!(!extra_archived("not json"));
+    }
+
+    #[test]
+    fn reads_accumulated_summary_when_used() {
+        let raw = serde_json::json!({
+            "accumulated_summary_used": true,
+            "summary": "<summary>\n\n1. Primary Request\n</summary>",
+            "summarized_token_usage": 216467,
+        })
+        .to_string();
+        assert_eq!(
+            accumulated_summary_text(&raw),
+            Some("1. Primary Request".to_string())
+        );
+    }
+
+    #[test]
+    fn ignores_unused_or_empty_accumulated_summary() {
+        let unused = serde_json::json!({
+            "accumulated_summary_used": false,
+            "summary": "<summary>旧摘要</summary>",
+        })
+        .to_string();
+        assert_eq!(accumulated_summary_text(&unused), None);
+        let empty = serde_json::json!({
+            "accumulated_summary_used": true,
+            "summary": "<summary>   </summary>",
+        })
+        .to_string();
+        assert_eq!(accumulated_summary_text(&empty), None);
+        assert_eq!(accumulated_summary_text("not json"), None);
+    }
+
+    #[test]
+    fn repeated_summary_keeps_first_boundary_and_new_text_moves_it() {
+        let mut compaction = None;
+        update_compaction(&mut compaction, "第一版摘要".into(), 10, 1);
+        assert_eq!(compaction.as_ref().unwrap().tail_start_index, 10);
+        // 同一份快照延续到后续行时不前移边界。
+        update_compaction(&mut compaction, "第一版摘要".into(), 30, 2);
+        assert_eq!(compaction.as_ref().unwrap().tail_start_index, 10);
+        assert_eq!(compaction.as_ref().unwrap().time_ms, 1);
+        // 摘要内容变化代表新的压缩点。
+        update_compaction(&mut compaction, "第二版摘要".into(), 40, 3);
+        assert_eq!(compaction.as_ref().unwrap().summary_text, "第二版摘要");
+        assert_eq!(compaction.as_ref().unwrap().tail_start_index, 40);
     }
 }

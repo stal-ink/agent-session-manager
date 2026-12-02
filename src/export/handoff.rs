@@ -17,7 +17,7 @@ use crate::ir::{Block, Message, Role, Session};
 const GOAL_LIMIT: usize = 2000;
 /// 关键约束最多保留的条数（超限保留最早的）。
 const CONSTRAINT_MAX: usize = 20;
-/// 已完成条目中命令/文件摘要的字符上限。
+/// 已完成条目中文件路径摘要的字符上限。
 const SUMMARY_LIMIT: usize = 160;
 /// 已完成条目附带结果的字符上限。
 const RESULT_LIMIT: usize = 200;
@@ -47,19 +47,8 @@ const CONSTRAINT_WORDS: [&str; 8] = [
     "别",
 ];
 
-/// 命令类工具名（小写包含匹配），输入摘要取 command 字段。
-const COMMAND_TOOLS: [&str; 4] = ["bash", "powershell", "cmd", "shell"];
-
-/// 收录进「已完成」的工具名：写文件类 + 命令类（小写包含匹配）。
-const RECORDED_TOOLS: [&str; 7] = [
-    "write",
-    "edit",
-    "notebookedit",
-    "bash",
-    "powershell",
-    "cmd",
-    "shell",
-];
+/// 收录进「已完成」的工具名：只保留写文件类，命令执行不进入交接文档。
+const RECORDED_TOOLS: [&str; 3] = ["write", "edit", "notebookedit"];
 
 /// 待办线索词（与小写行文本比较，TODO 大小写均可命中）。
 const TODO_WORDS: [&str; 5] = ["待", "未", "需要", "接下来", "todo"];
@@ -244,33 +233,22 @@ fn constraint_sentences(session: &Session) -> Vec<String> {
     out
 }
 
-/// 是否命令类工具（输入摘要取 command 字段）。
-fn is_command_tool(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    COMMAND_TOOLS.iter().any(|n| lower.contains(n))
-}
-
-/// 是否收录进「已完成」：写文件类或命令类，小写包含匹配。
+/// 是否收录进「已完成」：写文件类，小写包含匹配。
 fn is_recorded_tool(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     RECORDED_TOOLS.iter().any(|n| lower.contains(n))
 }
 
-/// 工具输入摘要：命令类取 command，其余取 file_path；字段缺失时回退到紧凑 JSON。统一截断到 160 字符。
-fn input_summary(name: &str, input: &Value) -> String {
-    let field = if is_command_tool(name) {
-        "command"
-    } else {
-        "file_path"
-    };
-    let raw = match input.get(field).and_then(Value::as_str) {
+/// 工具输入摘要：取 file_path；字段缺失时回退到紧凑 JSON。统一截断到 160 字符。
+fn input_summary(input: &Value) -> String {
+    let raw = match input.get("file_path").and_then(Value::as_str) {
         Some(s) => s.trim().to_string(),
         None => input.to_string(),
     };
     cut(&raw, SUMMARY_LIMIT)
 }
 
-/// 已完成小节：非 error 的写文件/命令类工具按工具名聚合，同文件/同命令去重。
+/// 已完成小节：非 error 的写文件类工具按工具名聚合，同文件去重。
 /// 返回（小节正文，其中出现过的文件路径列表）。
 /// 单个工具的分节条目：(输入摘要, 结果摘要)。
 type ToolEntries = Vec<(String, Option<String>)>;
@@ -295,7 +273,7 @@ fn completed_section(session: &Session, tool_results: bool) -> (String, Vec<Stri
             if status == "error" || !is_recorded_tool(name) {
                 continue;
             }
-            let summary = input_summary(name, input);
+            let summary = input_summary(input);
             // 附带结果：开关关闭或输出缺失（含纯空白）时不附。
             let result = if tool_results {
                 output
@@ -318,11 +296,9 @@ fn completed_section(session: &Session, tool_results: bool) -> (String, Vec<Stri
                 group.push((summary, result));
             }
             // 关键路径复用：收集写文件类的真实文件路径。
-            if !is_command_tool(name) {
-                if let Some(path) = input.get("file_path").and_then(Value::as_str) {
-                    if !path.trim().is_empty() && !file_paths.iter().any(|p| p == path) {
-                        file_paths.push(path.to_string());
-                    }
+            if let Some(path) = input.get("file_path").and_then(Value::as_str) {
+                if !path.trim().is_empty() && !file_paths.iter().any(|p| p == path) {
+                    file_paths.push(path.to_string());
                 }
             }
         }
@@ -523,23 +499,14 @@ mod tests {
     #[test]
     fn input_summary_prefers_field_and_truncates() {
         assert_eq!(
-            input_summary("Bash", &json!({ "command": "cargo test" })),
-            "cargo test"
-        );
-        assert_eq!(
-            input_summary("Write", &json!({ "file_path": "src/a.rs" })),
+            input_summary(&json!({ "file_path": "src/a.rs" })),
             "src/a.rs"
         );
         // 字段缺失时回退到紧凑 JSON，避免凭空生成内容。
-        assert_eq!(
-            input_summary("Write", &json!({ "path": "x" })),
-            r#"{"path":"x"}"#
-        );
+        assert_eq!(input_summary(&json!({ "path": "x" })), r#"{"path":"x"}"#);
         let long = "长".repeat(300);
         assert_eq!(
-            input_summary("Bash", &json!({ "command": long }))
-                .chars()
-                .count(),
+            input_summary(&json!({ "file_path": long })).chars().count(),
             160
         );
     }

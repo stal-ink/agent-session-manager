@@ -359,12 +359,6 @@ fn handoff_completed_groups_and_dedupes() {
             "completed",
         ),
         assistant_tool(
-            "Bash",
-            json!({ "command": "cargo build" }),
-            Some("built twice"),
-            "completed",
-        ),
-        assistant_tool(
             "Read",
             json!({ "file_path": "src/c.rs" }),
             Some("content"),
@@ -374,18 +368,14 @@ fn handoff_completed_groups_and_dedupes() {
     let md = export::handoff_markdown(&session, true);
     let sec = section(&md, "已完成");
     assert!(sec.contains("### Write"));
-    assert!(sec.contains("### Bash"));
     assert_eq!(sec.matches("src/a.rs").count(), 1, "同文件应去重");
-    assert_eq!(sec.matches("cargo build").count(), 1, "同命令应去重");
     assert!(sec.contains("src/b.rs"));
+    assert!(!sec.contains("Bash"), "已执行的命令不进已完成");
+    assert!(!sec.contains("cargo build"));
     assert!(!sec.contains("Read"), "非收录类工具不进已完成");
     assert!(!sec.contains("src/c.rs"));
     assert!(sec.contains("（结果：ok）"));
     assert!(!sec.contains("ok again"), "去重后只保留首次结果");
-    assert!(!sec.contains("built twice"));
-    let write = sec.find("### Write").unwrap();
-    let bash = sec.find("### Bash").unwrap();
-    assert!(write < bash, "工具小节按首次出现顺序排列");
 }
 
 #[test]
@@ -407,7 +397,7 @@ fn handoff_completed_omits_results_when_disabled() {
     let md = export::handoff_markdown(&session, false);
     let sec = section(&md, "已完成");
     assert!(sec.contains("- src/a.rs"));
-    assert!(sec.contains("- cargo test"));
+    assert!(!sec.contains("cargo test"), "已执行的命令不进已完成");
     assert!(!md.contains("（结果："), "关闭开关后不附加结果");
 }
 
@@ -443,7 +433,7 @@ fn handoff_unfinished_collects_errors_and_todos() {
     assert!(!sec.contains("没有标记的行"), "无列表标记的行应排除");
     let done = section(&md, "已完成");
     assert!(!done.contains("cargo test"), "失败工具不得进已完成");
-    assert!(done.contains("- ls"), "成功工具照常收录");
+    assert!(!done.contains("- ls"), "已执行的命令不进已完成");
 }
 
 #[test]

@@ -54,7 +54,9 @@ total_timeout_ms = 45000
 - 用户正文取 `<user_input>` 段，缺失时剥掉 `<system-reminder>` 等注入块
 - 助手文本、`tool_calls` 与 `extra_info.reasoning_content` 分别映射为文本、工具调用与思考
 - 工具结果按 `tool_call_id` 回填；`<toolcall_result>` 与 `<shell_output>` 取正文
-- 压缩摘要读取 `summary` 与 `summarized_above`（当前版本未见写入）
+- 压缩摘要读取 `accumulated_summary` JSON：`accumulated_summary_used` 为 true 且 `summary` 非空时，
+  该行是最近一次压缩的边界，之前的历史由摘要承载；摘要外层 `<summary>` 包裹会剥掉。
+  旧版 `summary` 与 `summarized_above` 保留兼容
 - 状态映射按宿主四态：
   - 已删除：`chat_session.deleted_at != 0`，仍会出现在列表中
   - 工作区归档/删除：`project.is_archived`、`project.deleted_at` 或项目记录缺失
@@ -88,7 +90,7 @@ total_timeout_ms = 45000
 - 解密后的临时明文库位于系统临时目录，插件进程退出前删除
 - 密钥与 Trae 构建版本绑定，升级后可能需要更新内置候选或打开 `memory_scan`
 - 会话内注入的 `<system-reminder>`、`<environment>` 等块不进入 IR
-- 已验证版本 3.4.22（构建号 2.3.105403）；会话列表与历史消息可正常读取
+- 已验证版本 3.4.28（构建号 2.3.110868）；会话列表、历史消息与压缩边界可正常读取
 
 ## 致谢
 
